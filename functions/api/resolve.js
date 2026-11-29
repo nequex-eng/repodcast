@@ -24,6 +24,13 @@ function rssItems(xml) {
   const items = [...xml.matchAll(/<(?:[\w.-]+:)?item\b[\s\S]*?<\/(?:[\w.-]+:)?item\s*>/gi)].map(m => m[0]);
   return items.length ? items : [...xml.matchAll(/<(?:[\w.-]+:)?entry\b[\s\S]*?<\/(?:[\w.-]+:)?entry\s*>/gi)].map(m => m[0]);
 }
+function transcriptLink(item) {
+  const m = item.match(/<(?:[\\w.-]+:)?transcript\\b([^>]*)\\/?>/i);
+  if (!m) return "";
+  const attrs = m[1];
+  const href = attrs.match(/(?:url|href)=[\"']([^\"']+)[\"']/i)?.[1];
+  return href ? href.replace(/&amp;/g,"&") : "";
+}
 function itemGuid(item) {
   const m = item.match(/<(?:[\w.-]+:)?guid\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?guid\s*>/i) ||
             item.match(/<id\b[^>]*>([\s\S]*?)<\/id\s*>/i);
@@ -137,7 +144,7 @@ export async function onRequestPost({ request }) {
       const episode = items[0] || body;
       const audio = enclosure(episode);
       if (!audio) throw new Error("RSS 中没有找到音频地址。请提供具体单集的音频直链。");
-      return Response.json({ title: tag(episode, "title") || "Podcast episode", show: tag(body, "title"), published: tag(episode, "pubDate") || tag(episode, "published"), audioUrl: validUrl(new URL(audio, u).href).href, source: "RSS" });
+      return Response.json({ title: tag(episode, "title") || "Podcast episode", show: tag(body, "title"), published: tag(episode, "pubDate") || tag(episode, "published"), audioUrl: validUrl(new URL(audio, u).href).href, transcriptUrl: transcriptLink(episode) ? validUrl(new URL(transcriptLink(episode), u).href).href : null, source: "RSS" });
     }
     let audio = meta(body, "og:audio") || meta(body, "twitter:player:stream");
     if (!audio) audio = body.match(/<(?:audio|source)\b[^>]*src=["']([^"']+)["']/i)?.[1] || "";
