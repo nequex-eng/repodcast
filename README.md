@@ -8,7 +8,7 @@ Podcast-to-text and AI editorial workspace built for Cloudflare Pages.
 - Rewrite, summarize, and translate transcripts with MiniMax.
 - Export TXT / Markdown and keep a local browser history.
 
-## Deploy
+## Live preview\n\nCloudflare Pages project: https://repodcast.pages.dev\n\n## Deploy
 1. Connect this repository to Cloudflare Pages.
 2. Build command: leave empty. Build output directory: `.`.
 3. Add Pages Function secrets:
