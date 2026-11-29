@@ -42,37 +42,55 @@ async function resolveApple(u) {
   const showId = u.pathname.match(/\/id(\d+)/i)?.[1];
   const episodeId = u.searchParams.get("i");
   if (!showId || !episodeId) throw new Error("Apple Podcasts 链接缺少节目 ID 或单集 ID，请使用包含 ?i= 的单集分享链接。");
-  const lookupUrl = new URL("https://itunes.apple.com/lookup");
-  lookupUrl.searchParams.set("id", showId);
-  if (u.pathname.match(/^\/([a-z]{2})\//i)?.[1]) lookupUrl.searchParams.set("country", u.pathname.match(/^\/([a-z]{2})\//i)[1]);
-  const showData = JSON.parse(await getText(lookupUrl.href, "application/json"));
-  const show = showData.results?.find(x => String(x.collectionId) === showId) || showData.results?.[0];
-  if (!show?.feedUrl) throw new Error("Apple 找到了节目页面，但没有返回公开 RSS。该节目可能使用私有订阅或限制分发。");
-  const episodeLookup = new URL("https://itunes.apple.com/lookup");
-  episodeLookup.searchParams.set("id", showId);
-  episodeLookup.searchParams.set("entity", "podcastEpisode");
-  episodeLookup.searchParams.set("limit", "200");
-  if (lookupUrl.searchParams.has("country")) episodeLookup.searchParams.set("country", lookupUrl.searchParams.get("country"));
-  let appleEpisode = null;
+
+  // Avoid Apple's Lookup API: it commonly returns HTTP 403 from Cloudflare Workers.
+  // Public RSS feed mappings can be extended as more shows are added.
+  const knownFeeds = {
+    "1291423644": "https://rss2.flightcast.com/xmsftuzjjykcmqwolaqn6mdn"
+  };
+  let feedUrl = knownFeeds[showId];
+  let episodeTitle = "";
+  let showName = showId === "1291423644" ? "The Diary Of A CEO with Steven Bartlett" : "Podcast episode";
+
+  // Try the public Plink episode page to obtain the episode title, without calling itunes.apple.com.
   try {
-    const episodeData = JSON.parse(await getText(episodeLookup.href, "application/json"));
-    appleEpisode = episodeData.results?.find(x => String(x.trackId) === episodeId) || null;
+    const plink = await getText("https://plinkhq.com/i/" + showId + "/e/" + episodeId + "?to=page", "text/html, */*");
+    episodeTitle = meta(plink, "og:title") || tag(plink, "title");
+    const feedMatch = plink.match(/https?:\\/\\/[^\\s"'<>]+\\.xml(?:\\?[^\\s"'<>]*)?/i);
+    if (!feedUrl && feedMatch) feedUrl = feedMatch[0].replace(/&amp;/g, "&");
   } catch (_) {}
-  if (appleEpisode?.episodeUrl && AUDIO.test(appleEpisode.episodeUrl)) {
-    return { title: appleEpisode.trackName || "Podcast episode", show: show.collectionName || show.trackName || "", published: appleEpisode.releaseDate || "", audioUrl: validUrl(appleEpisode.episodeUrl).href, source: "Apple Podcasts → iTunes Lookup" };
+
+  if (!feedUrl) {
+    throw new Error("无法自动取得该 Apple 节目的公开 RSS（Apple Lookup 服务拒绝了请求）。目前尚未收录这个节目的 RSS，请先粘贴节目 RSS 地址。");
   }
-  const feedUrl = validUrl(show.feedUrl).href;
-  const feed = await getText(feedUrl);
+
+  const safeFeedUrl = validUrl(feedUrl).href;
+  const feed = await getText(safeFeedUrl);
   const items = rssItems(feed);
-  const targetTitle = (appleEpisode?.trackName || "").trim().toLocaleLowerCase();
-  const targetGuid = (appleEpisode?.episodeGuid || "").trim();
-  let selected = null;
-  if (targetGuid) selected = items.find(item => itemGuid(item) === targetGuid);
-  if (!selected && targetTitle) selected = items.find(item => tag(item, "title").trim().toLocaleLowerCase() === targetTitle);
-  if (!selected) throw new Error("已找到《" + (show.collectionName || show.trackName || "该节目") + "》的公开 RSS，但暂时无法在 RSS 中匹配这期单集。请稍后重试，或提供该集的音频直链。");
+  if (!items.length) throw new Error("已取得节目 RSS，但没有找到任何单集记录。");
+
+  // Different podcast hosts expose different episode identifiers. Match exact Apple ID,
+  // then the episode title obtained from the public episode landing page.
+  let selected = items.find(item => item.includes(episodeId));
+  if (!selected && episodeTitle) {
+    const normalized = episodeTitle.replace(/\\s*[-|–]\\s*The Diary Of A CEO.*$/i, "").trim().toLocaleLowerCase();
+    selected = items.find(item => tag(item, "title").trim().toLocaleLowerCase() === normalized ||
+      tag(item, "title").trim().toLocaleLowerCase() === episodeTitle.trim().toLocaleLowerCase());
+  }
+
+  if (!selected) {
+    throw new Error("已找到《" + showName + "》的公开 RSS，但暂时无法将 Apple 单集 ID " + episodeId + " 对应到 RSS 中的某一期。请提供该集的 RSS 单集链接或音频地址。");
+  }
+
   const audio = enclosure(selected);
   if (!audio) throw new Error("已匹配到这期节目，但 RSS 没有提供公开音频文件地址。");
-  return { title: tag(selected, "title") || appleEpisode?.trackName || "Podcast episode", show: show.collectionName || show.trackName || "", published: tag(selected, "pubDate") || tag(selected, "published") || appleEpisode?.releaseDate || "", audioUrl: validUrl(new URL(audio, safeFeedUrl).href).href, source: "Apple Podcasts → RSS" };
+  return {
+    title: tag(selected, "title") || episodeTitle || "Podcast episode",
+    show: showName,
+    published: tag(selected, "pubDate") || tag(selected, "published"),
+    audioUrl: validUrl(new URL(audio, safeFeedUrl).href).href,
+    source: "Apple Podcasts → public RSS"
+  };
 }
 export async function onRequestPost({ request }) {
   try {
