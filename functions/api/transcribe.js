@@ -46,60 +46,70 @@ function toBase64(buffer) {
 }
 export async function onRequestPost({ request, env }) {
   try {
-    const { transcriptUrl, audioUrl } = await request.json();
-    if (transcriptUrl) {
+    const { transcriptUrl, audioUrl, chunkIndex = 0, chunkSize = 1024 * 1024, totalBytes } = await request.json();
+    if (transcriptUrl && chunkIndex === 0) {
       const u = safeHttpUrl(transcriptUrl);
-      const response = await fetch(u.href,{headers:{"User-Agent":"RePodcast/1.2","Accept":"text/vtt, application/x-subrip, text/plain, text/html, */*"},redirect:"follow"});
-      if (!response.ok) throw new Error("文字稿来源 "+u.hostname+" 返回 HTTP "+response.status);
-      const type = response.headers.get("content-type") || "";
-      const raw = await response.text();
-      if (raw.length > 12_000_000) throw new Error("文字稿文件过大，暂时无法处理");
-      const parsed = parseTranscript(raw,type);
-      return Response.json({...parsed,source:"公开文字稿 / 字幕"});
+      const response = await fetch(u.href,{headers:{"User-Agent":"RePodcast/1.3","Accept":"text/vtt, application/x-subrip, text/plain, text/html, */*"},redirect:"follow"});
+      if (response.ok) {
+        const type = response.headers.get("content-type") || "";
+        const raw = await response.text();
+        if (raw.length > 12_000_000) throw new Error("文字稿文件过大，暂时无法处理");
+        try {
+          const parsed = parseTranscript(raw,type);
+          return Response.json({...parsed,source:"公开文字稿 / 字幕",done:true,totalChunks:1});
+        } catch (_) { /* Try audio transcription when the feed transcript is not usable. */ }
+      }
     }
     if (!env.AI || typeof env.AI.run !== "function") {
-      return Response.json({error:"该节目没有公开文字稿。Cloudflare Whisper 绑定尚未生效，请在 Pages 的 Workers AI bindings 中添加名为 AI 的绑定，然后即可转录，无需 Deepgram。"}, {status:503});
+      return Response.json({error:"Cloudflare Workers AI 绑定尚未生效。请在 Pages 的 Workers AI bindings 中添加名为 AI 的绑定。"}, {status:503});
     }
     if (!audioUrl) return Response.json({error:"没有找到可用的音频地址"},{status:400});
     const audio = safeHttpUrl(audioUrl);
-    const response = await fetch(audio.href,{headers:{"User-Agent":"RePodcast/1.2","Accept":"audio/*, */*"},redirect:"follow"});
+    const size = Math.min(Math.max(Number(chunkSize)||1024*1024,256*1024),2*1024*1024);
+    const start = Number(chunkIndex) * size;
+    if (!Number.isSafeInteger(start) || start < 0) throw new Error("无效的音频分段编号");
+    const end = start + size - 1;
+    const headers = {"User-Agent":"RePodcast/1.3","Accept":"audio/*, */*","Range":`bytes=${start}-${end}`};
+    const response = await fetch(audio.href,{headers,redirect:"follow"});
+    if (response.status !== 206 && !(response.status === 200 && chunkIndex === 0)) {
+      throw new Error("音频源不支持分段读取（HTTP Range）。请使用公开文字稿或支持分段下载的音频地址。");
+    }
     if (!response.ok) throw new Error("音频源 "+audio.hostname+" 返回 HTTP "+response.status);
-    const declared = Number(response.headers.get("content-length")||0);
-    const MAX_AUDIO_BYTES = 40 * 1024 * 1024;
-    const CHUNK_BYTES = 1024 * 1024;
-    if (declared > MAX_AUDIO_BYTES) {
-      return Response.json({error:"音频超过当前可处理上限（40 MB）。系统已支持分段转录，但超大文件需要后台任务模式；请先使用节目公开文字稿或较低码率音频。"}, {status:413});
-    }
-    const buffer = await response.arrayBuffer();
-    if (!buffer.byteLength) throw new Error("音频文件为空");
-    if (buffer.byteLength > MAX_AUDIO_BYTES) {
-      return Response.json({error:"音频超过当前可处理上限（40 MB）。系统已支持分段转录，但超大文件需要后台任务模式；请先使用节目公开文字稿或较低码率音频。"}, {status:413});
-    }
-
-    // Cloudflare's official Whisper large-file pattern: split audio into ~1 MB
-    // pieces and submit each piece sequentially to avoid a single oversized request.
-    const totalChunks = Math.ceil(buffer.byteLength / CHUNK_BYTES);
-    const transcripts = [];
-    for (let i = 0; i < totalChunks; i++) {
-      const chunk = buffer.slice(i * CHUNK_BYTES, Math.min((i + 1) * CHUNK_BYTES, buffer.byteLength));
-      try {
-        const result = await env.AI.run("@cf/openai/whisper-large-v3-turbo", {
-          audio: toBase64(chunk),
-          task: "transcribe"
-        });
-        const text = result?.text || result?.transcription_info?.text || "";
-        if (text.trim()) transcripts.push(text.trim());
-      } catch (err) {
-        throw new Error("第 " + (i + 1) + "/" + totalChunks + " 段音频转录失败：" + (err?.message || "Whisper 服务错误"));
+    let buffer;
+    let bytesTotal = Number(totalBytes)||0;
+    if (response.status === 206) {
+      const cr = response.headers.get("content-range") || "";
+      const match = cr.match(/^bytes\s+(\d+)-(\d+)\/(\d+)$/i);
+      if (!match) throw new Error("音频源返回了无效的 Content-Range，无法安全继续分段");
+      if (Number(match[1]) !== start) throw new Error("音频源返回了错误的音频分段位置");
+      bytesTotal = Number(match[3]);
+      buffer = await response.arrayBuffer();
+    } else {
+      const declared = Number(response.headers.get("content-length")||0);
+      if (declared > size) {
+        try { await response.body?.cancel(); } catch (_) {}
+        throw new Error("音频源不支持 HTTP Range 分段下载，无法处理超大音频。请使用公开文字稿或支持分段的音频源。");
       }
+      buffer = await response.arrayBuffer();
+      bytesTotal = buffer.byteLength;
     }
-    const transcript = transcripts.join("\n\n");
-    if (!transcript.trim()) throw new Error("Cloudflare Whisper 没有返回可用文字");
+    if (!buffer.byteLength) throw new Error("音频文件为空或分段内容为空");
+    if (buffer.byteLength > size + 64*1024) throw new Error("音频源忽略了分段请求，已停止下载以避免内存溢出");
+    const totalChunks = Math.ceil(bytesTotal / size);
+    const result = await env.AI.run("@cf/openai/whisper-large-v3-turbo", {
+      audio:toBase64(buffer),
+      task:"transcribe"
+    });
+    const transcript = result?.text || result?.transcription_info?.text || "";
     return Response.json({
-      transcript,
-      utterances: [],
-      chunksProcessed: totalChunks,
-      source: "Cloudflare Workers AI · Whisper（分段转录）"
+      transcript:transcript.trim(),
+      utterances:[],
+      chunkIndex:Number(chunkIndex),
+      totalChunks,
+      totalBytes:bytesTotal,
+      chunkSize:size,
+      done:Number(chunkIndex)+1>=totalChunks,
+      source:"Cloudflare Workers AI · Whisper（逐段转录）"
     });
   } catch(e) {
     return Response.json({error:e.message||"文字稿提取失败"},{status:500});
