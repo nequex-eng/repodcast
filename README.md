@@ -10,7 +10,7 @@ Podcast-to-text and AI editorial workspace built for Cloudflare Pages.
 
 ## Deploy
 1. Connect this repository to Cloudflare Pages.
-2. Build command: leave empty. Build output directory: `/`.
+2. Build command: leave empty. Build output directory: `.`.
 3. Add Pages Function secrets:
    - `DEEPGRAM_API_KEY`
    - `MINIMAX_API_KEY`
