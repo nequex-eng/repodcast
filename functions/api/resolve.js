@@ -2,7 +2,7 @@ const AUDIO = /\.(mp3|m4a|aac|wav|ogg|opus|mp4)(?:$|[?#])/i;
 const clean = (s = "") => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
 function tag(xml, name) { const m = xml.match(new RegExp("<(?:[\\w.-]+:)?"+name+"\\b[^>]*>([\\s\\S]*?)<\\/(?:[\\w.-]+:)?"+name+"\\s*>", "i")); return m ? clean(m[1]) : ""; }
 function enclosure(xml) { const m = xml.match(/<(?:[\w.-]+:)?(?:enclosure|content)\b[^>]*(?:url|href)=["']([^"']+)["'][^>]*>/i); return m ? m[1].replace(/&amp;/g,"&") : ""; }
-function validUrl(s) { const u = new URL(s); if (!["http:","https:"].includes(u.protocol)) throw new Error("仅支持 HTTP 或 HTTPS 链接"); return u; }
+function validUrl(s) { const u = new URL(s); if (!["http:","https:"].includes(u.protocol)) throw new Error("仅支持 HTTP 或 HTTPS 链接"); const h=u.hostname.toLowerCase(); if(h==="localhost"||h.endsWith(".localhost")||h.endsWith(".local")||/^(127\\.|10\\.|192\\.168\\.|169\\.254\\.|0\\.)/.test(h)||/^172\\.(1[6-9]|2[0-9]|3[01])\\./.test(h)||h==="::1") throw new Error("不支持本地或内网地址"); return u; }
 export async function onRequestPost({ request }) {
   try {
     const { url } = await request.json();
@@ -20,7 +20,7 @@ export async function onRequestPost({ request }) {
       const episode=episodes[0]?.[0]||body;
       const audio=enclosure(episode);
       if(!audio) throw new Error("RSS 中没有找到音频地址。请提供具体单集的音频直链。");
-      return Response.json({title:tag(episode,"title")||"Podcast episode",show:tag(body,"title"),published:tag(episode,"pubDate")||tag(episode,"published"),audioUrl:validUrl(audio).href,source:"RSS"});
+      return Response.json({title:tag(episode,"title")||"Podcast episode",show:tag(body,"title"),published:tag(episode,"pubDate")||tag(episode,"published"),audioUrl:validUrl(new URL(audio,u).href).href,source:"RSS"});
     }
     const og=(key)=>{for(const hit of body.matchAll(/<meta\b[^>]*>/gi)){const tag=hit[0];const prop=tag.match(/(?:property|name)=["']([^"']+)["']/i)?.[1]||"";const value=tag.match(/content=["']([^"']*)["']/i)?.[1]||"";if(prop.toLowerCase()===key.toLowerCase()&&value)return clean(value)}return ""};
     let audio=og("og:audio")||og("twitter:player:stream");
