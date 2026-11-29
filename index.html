@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f6f5f1"><meta name="description" content="Turn podcasts into searchable transcripts, thoughtful summaries and original articles.">
+  <title>RePodcast — Podcast to words</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar"><a class="brand" href="/"><span class="brand-mark">R<span>·</span></span><span>RePodcast<small>LISTEN LESS. UNDERSTAND MORE.</small></span></a><nav><a href="#workflow" data-i18n="navHow">使用流程</a><a href="#library" data-i18n="navLibrary">作品库</a><button id="langToggle" class="text-button">EN</button></nav></header>
+<main>
+<section class="hero">
+  <div class="eyebrow"><span class="pulse"></span><span data-i18n="eyebrow">YOUR PODCAST, REIMAGINED</span></div>
+  <h1 data-i18n="headline">把播客，变成<br><em>值得留下的文字。</em></h1>
+  <p class="hero-copy" data-i18n="subhead">粘贴一期播客链接。自动提取音频、生成带时间戳的逐字稿，再用 AI 将灵感整理成文章。</p>
+  <div class="url-card">
+    <label for="podcastUrl" data-i18n="urlLabel">播客 / RSS / 音频链接</label>
+    <div class="url-row"><input id="podcastUrl" type="url" placeholder="https://…  粘贴节目或 RSS 链接" autocomplete="url"><button id="resolveBtn" class="primary"><span data-i18n="start">开始提取</span><span aria-hidden="true">↗</span></button></div>
+    <div class="url-foot"><span><i class="dot green"></i><span data-i18n="supported">支持公开 RSS、MP3 / M4A 音频地址及可访问的节目页面</span></span><span class="secure">↳ <span data-i18n="private">无需注册 · 浏览器本地保存历史</span></span></div>
+  </div>
+  <div id="episodePanel" class="episode-panel hidden">
+    <div class="episode-cover">♫</div><div class="episode-info"><span class="mini-label" data-i18n="detected">已识别节目</span><h3 id="episodeTitle">—</h3><p id="episodeMeta">—</p></div><button id="transcribeBtn" class="primary" data-i18n="transcribe">生成完整文字稿 ↗</button>
+  </div>
+  <p id="status" class="status" role="status" aria-live="polite"></p>
+</section>
+<section id="workspace" class="workspace hidden">
+  <div class="workspace-head"><div><div class="eyebrow">YOUR WORKSPACE</div><h2 id="workTitle">文字工作台</h2></div><span id="workState" class="state"><i class="dot"></i> <span data-i18n="ready">处理中</span></span></div>
+  <div class="progress-wrap"><div class="progress-track"><div id="progressBar"></div></div><div class="progress-label"><span id="progressText">准备中…</span><span id="progressPct">0%</span></div></div>
+  <div id="resultArea" class="result-grid hidden">
+    <aside class="result-sidebar"><button class="tab active" data-tab="transcript">▤ <span data-i18n="tabTranscript">完整逐字稿</span></button><button class="tab" data-tab="article">✳ <span data-i18n="tabArticle">AI 文章改写</span></button><button class="tab" data-tab="summary">☷ <span data-i18n="tabSummary">核心摘要</span></button><button class="tab" data-tab="translation">文 <span data-i18n="tabTranslation">翻译</span></button></aside>
+    <section class="result-main"><div class="result-toolbar"><div><span id="resultKind" class="mini-label">TRANSCRIPT</span><h3 id="resultHeading">完整逐字稿</h3></div><div class="toolbar-actions"><button id="copyBtn" class="secondary">复制</button><button id="downloadBtn" class="secondary">下载 ↓</button></div></div>
+      <div id="transcriptTools" class="transcript-tools"><input id="searchTranscript" type="search" placeholder="在文字稿中搜索…"><span id="wordCount">0 words</span></div>
+      <article id="transcriptOutput" class="transcript-output"></article>
+      <div id="rewriteControls" class="rewrite-controls hidden"><div><label for="rewriteStyle" data-i18n="styleLabel">文章风格</label><select id="rewriteStyle"><option value="深度长文">深度长文</option><option value="通俗易懂的科普文章">通俗科普</option><option value="观点评论">观点评论</option><option value="新闻特稿">新闻特稿</option><option value="公众号文章">公众号文章</option><option value="忠实整理稿">忠实整理</option></select></div><div><label for="rewriteLanguage" data-i18n="languageLabel">输出语言</label><select id="rewriteLanguage"><option value="中文">中文</option><option value="English">English</option><option value="日本語">日本語</option></select></div><button id="generateBtn" class="primary" data-i18n="generate">生成文章 ↗</button></div>
+      <div id="emptyHint" class="empty-hint hidden">点击「生成文章」开始 AI 内容创作。</div>
+    </section>
+  </div>
+</section>
+<section id="workflow" class="how-section"><div class="section-heading"><div class="eyebrow">FROM AUDIO TO INSIGHT</div><h2 data-i18n="howTitle">从声音，到思想。</h2></div><div class="steps"><div class="step"><span>01</span><h3 data-i18n="step1">输入链接</h3><p data-i18n="step1p">粘贴 RSS、节目页面或公开音频地址，自动识别单集信息。</p></div><div class="step"><span>02</span><h3 data-i18n="step2">精准转录</h3><p data-i18n="step2p">AI 语音识别，保留段落、说话轮次和时间戳。</p></div><div class="step"><span>03</span><h3 data-i18n="step3">重新创作</h3><p data-i18n="step3p">提炼观点、重组结构、生成文章或跨语言版本。</p></div></div></section>
+<section id="library" class="library-section"><div class="section-heading library-head"><div><div class="eyebrow">YOUR PERSONAL ARCHIVE</div><h2 data-i18n="libraryTitle">最近处理</h2></div><button id="clearHistory" class="text-button" data-i18n="clear">清空历史</button></div><div id="historyList" class="history-list"><div class="history-empty" data-i18n="historyEmpty">完成的播客会出现在这里。</div></div></section>
+</main>
+<footer><a class="brand footer-brand" href="/"><span class="brand-mark">R<span>·</span></span><span>RePodcast<small>TURN SOUND INTO SOMETHING.</small></span></a><p>© 2026 RePodcast <span>·</span> Built for curious minds.</p><p class="disclaimer" data-i18n="disclaimer">请仅处理你拥有或获授权使用的音频内容。</p></footer>
+<script src="/app.js" defer></script>
+</body></html>
