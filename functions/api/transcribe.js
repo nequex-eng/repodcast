@@ -1,6 +1,6 @@
 function safeHttpUrl(value) {
   const u = new URL(value);
-  if (!["http:", "https:"].includes(u.protocol)) throw new Error("文字稿地址必须是 HTTP 或 HTTPS");
+  if (!["http:", "https:"].includes(u.protocol)) throw new Error("音频地址必须是 HTTP 或 HTTPS");
   const h = u.hostname.toLowerCase();
   if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") ||
       /^(127\\.|10\\.|192\\.168\\.|169\\.254\\.|0\\.)/.test(h) ||
@@ -15,49 +15,71 @@ function decodeEntities(s) {
 }
 function parseTranscript(raw, contentType = "") {
   let text = raw.replace(/^\\uFEFF/, "").replace(/\\r/g, "");
-  const isVtt = /^WEBVTT/m.test(text) || /vtt/i.test(contentType);
-  const isSrt = /^\\s*\\d+\\s*\\n\\d{2}:\\d{2}:\\d{2}/m.test(text);
+  const isTimed = /^WEBVTT/m.test(text) || /vtt|subrip/i.test(contentType) ||
+    /^\\s*\\d+\\s*\\n\\d{2}:\\d{2}:\\d{2}/m.test(text);
   const utterances = [];
-  if (isVtt || isSrt) {
-    const blocks = text.split(/\\n\\s*\\n/);
-    for (const block of blocks) {
+  if (isTimed) {
+    for (const block of text.split(/\\n\\s*\\n/)) {
       const lines = block.split("\\n").map(x=>x.trim()).filter(Boolean);
       const ti = lines.findIndex(x=>x.includes("-->"));
       if (ti < 0) continue;
-      const time = lines[ti].match(/(\\d{2}:)?(\\d{2}):(\\d{2})[.,](\\d{3})/);
-      const start = time ? Number(time[1] ? time[1].slice(0,2) : 0)*3600 + Number(time[2])*60 + Number(time[3]) + Number(time[4])/1000 : 0;
-      const body = lines.slice(ti+1).filter(x=>!/^<\\/?(c|v|i|b)\\b/i.test(x)).join(" ").replace(/<[^>]+>/g,"").trim();
+      const m = lines[ti].match(/(?:(\\d{2}):)?(\\d{2}):(\\d{2})[.,](\\d{3})/);
+      const start = m ? Number(m[1]||0)*3600 + Number(m[2])*60 + Number(m[3]) + Number(m[4])/1000 : 0;
+      const body = lines.slice(ti+1).join(" ").replace(/<[^>]+>/g,"").trim();
       if (body) utterances.push({start,end:null,text:decodeEntities(body)});
     }
   }
-  if (!utterances.length) {
-    text = text.replace(/<script[\\s\\S]*?<\\/script>/gi," ").replace(/<style[\\s\\S]*?<\\/style>/gi," ")
-      .replace(/<br\\s*\\/?\s*>/gi,"\\n").replace(/<\\/(p|div|li|h[1-6])>/gi,"\\n")
-      .replace(/<[^>]+>/g," ").replace(/&nbsp;/g," ").replace(/\\n{3,}/g,"\\n\\n");
-    text = decodeEntities(text).split("\\n").map(x=>x.replace(/\\s+/g," ").trim()).filter(Boolean).join("\\n");
-    if (text.length < 80) throw new Error("找到的文字稿内容太短，无法作为完整逐字稿。");
-    return { transcript:text, utterances:[] };
-  }
-  return { transcript:utterances.map(x=>x.text).join("\\n"), utterances };
+  if (utterances.length) return {transcript:utterances.map(x=>x.text).join("\\n"),utterances};
+  text = text.replace(/<script[\\s\\S]*?<\\/script>/gi," ").replace(/<style[\\s\\S]*?<\\/style>/gi," ")
+    .replace(/<br\\s*\\/?\s*>/gi,"\\n").replace(/<\\/(p|div|li|h[1-6])>/gi,"\\n")
+    .replace(/<[^>]+>/g," ").replace(/&nbsp;/g," ").replace(/\\n{3,}/g,"\\n\\n");
+  text = decodeEntities(text).split("\\n").map(x=>x.replace(/\\s+/g," ").trim()).filter(Boolean).join("\\n");
+  if (text.length < 80) throw new Error("找到的文字稿内容太短，无法作为完整逐字稿。");
+  return {transcript:text,utterances:[]};
 }
-export async function onRequestPost({ request }) {
+function toBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const step = 0x8000;
+  for (let i=0;i<bytes.length;i+=step) binary += String.fromCharCode(...bytes.subarray(i,Math.min(i+step,bytes.length)));
+  return btoa(binary);
+}
+export async function onRequestPost({ request, env }) {
   try {
-    const { transcriptUrl, transcriptText } = await request.json();
-    if (transcriptText && typeof transcriptText === "string") {
-      const parsed = parseTranscript(transcriptText);
-      return Response.json({...parsed, source:"公开文字稿"});
+    const { transcriptUrl, audioUrl } = await request.json();
+    // First choice: use a transcript/caption explicitly published by the podcast.
+    if (transcriptUrl) {
+      const u = safeHttpUrl(transcriptUrl);
+      const response = await fetch(u.href,{headers:{"User-Agent":"RePodcast/1.2","Accept":"text/vtt, application/x-subrip, text/plain, text/html, */*"},redirect:"follow"});
+      if (!response.ok) throw new Error("文字稿来源 "+u.hostname+" 返回 HTTP "+response.status);
+      const type = response.headers.get("content-type") || "";
+      const raw = await response.text();
+      if (raw.length > 12_000_000) throw new Error("文字稿文件过大，暂时无法处理");
+      const parsed = parseTranscript(raw,type);
+      return Response.json({...parsed,source:"公开文字稿 / 字幕"});
     }
-    if (!transcriptUrl) {
-      return Response.json({error:"这个节目没有提供可直接提取的公开文字稿或字幕。当前版本不再调用 Deepgram；请提供该集的 transcript/VTT/SRT 文字稿链接。"}, {status:422});
+    // No Deepgram key: use Cloudflare Workers AI Whisper directly.
+    if (!env.AI || typeof env.AI.run !== "function") {
+      return Response.json({error:"该节目没有公开文字稿。请在 Cloudflare Pages → Settings → Functions → Workers AI bindings 中添加名为 AI 的绑定，然后即可使用 Cloudflare Whisper 转录，无需 Deepgram。"}, {status:503});
     }
-    const u = safeHttpUrl(transcriptUrl);
-    const upstream = await fetch(u.href,{headers:{"User-Agent":"RePodcast/1.2","Accept":"text/vtt, application/x-subrip, text/plain, text/html, */*"},redirect:"follow"});
-    if (!upstream.ok) return Response.json({error:"文字稿来源 "+u.hostname+" 返回 HTTP "+upstream.status},{status:502});
-    const contentType = upstream.headers.get("content-type") || "";
-    const raw = await upstream.text();
-    if (raw.length > 12_000_000) return Response.json({error:"文字稿文件过大，暂时无法处理"},{status:413});
-    const parsed = parseTranscript(raw,contentType);
-    return Response.json({...parsed,source:"公开文字稿 / 字幕"});
+    if (!audioUrl) return Response.json({error:"没有找到可用的音频地址"},{status:400});
+    const audio = safeHttpUrl(audioUrl);
+    const response = await fetch(audio.href,{headers:{"User-Agent":"RePodcast/1.2","Accept":"audio/*, */*"},redirect:"follow"});
+    if (!response.ok) throw new Error("音频源 "+audio.hostname+" 返回 HTTP "+response.status);
+    const declared = Number(response.headers.get("content-length")||0);
+    if (declared > 25*1024*1024) return Response.json({error:"音频文件超过当前单次处理上限（25 MB）。长节目需要后续启用分段转录。"}, {status:413});
+    const buffer = await response.arrayBuffer();
+    if (!buffer.byteLength) throw new Error("音频文件为空");
+    if (buffer.byteLength > 25*1024*1024) return Response.json({error:"音频文件超过当前单次处理上限（25 MB）。长节目需要后续启用分段转录。"}, {status:413});
+    const result = await env.AI.run("@cf/openai/whisper-large-v3-turbo",{audio:toBase64(buffer),task:"transcribe"});
+    const transcript = result?.text || result?.transcription_info?.text || "";
+    if (!transcript.trim()) throw new Error("Cloudflare Whisper 没有返回可用文字");
+    let utterances = [];
+    const vtt = result?.vtt || result?.transcription_info?.vtt;
+    if (vtt) {
+      try { utterances = parseTranscript(vtt,"text/vtt").utterances; } catch (_) {}
+    }
+    return Response.json({transcript,utterances,source:"Cloudflare Workers AI · Whisper"});
   } catch(e) {
     return Response.json({error:e.message||"文字稿提取失败"},{status:500});
   }
