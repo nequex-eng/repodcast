@@ -5,7 +5,7 @@ export async function onRequestPost({ request, env }) {
     if (!audioUrl) return Response.json({error:"缺少音频地址"},{status:400});
     const u=new URL(audioUrl);
     if(!["http:","https:"].includes(u.protocol)) return Response.json({error:"音频地址必须是 HTTP 或 HTTPS"},{status:400});
-    const endpoint="https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&punctuate=true&paragraphs=true&utterances=true&detect_language=true";
+    const endpoint="https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&punctuate=true&paragraphs=true&utterances=true&diarize=true&detect_language=true";
     const upstream=await fetch(endpoint,{method:"POST",headers:{"Authorization":"Token "+env.DEEPGRAM_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({url:u.href})});
     const data=await upstream.json();
     if(!upstream.ok) return Response.json({error:data.err_msg||data.message||"语音识别服务请求失败（"+upstream.status+"）"},{status:502});
