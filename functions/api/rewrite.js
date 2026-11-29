@@ -11,7 +11,7 @@ export async function onRequestPost({ request, env }) {
     if(transcript.length>180000) return Response.json({error:"当前文本超过单次处理上限，请先分段处理。"},{status:413});
     const prompt=(prompts[mode]||prompts.article)(style,language,title);
     const base=(env.MINIMAX_BASE_URL||"https://api.minimaxi.com/v1").replace(/\/$/,"");
-    const upstream=await fetch(base+"/chat/completions",{method:"POST",headers:{"Authorization":"Bearer "+env.MINIMAX_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({model:env.MINIMAX_MODEL||"MiniMax-M2.1",temperature:0.6,max_tokens:8192,messages:[{role:"system",content:prompt},{role:"user",content:transcript}]})});
+    const upstream=await fetch(base+"/chat/completions",{method:"POST",headers:{"Authorization":"Bearer "+env.MINIMAX_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({model:env.MINIMAX_MODEL||"MiniMax-M3.1-Flash",temperature:0.6,max_tokens:8192,messages:[{role:"system",content:prompt},{role:"user",content:transcript}]})});
     const data=await upstream.json();
     if(!upstream.ok) return Response.json({error:data.base_resp?.status_msg||data.error?.message||"MiniMax 请求失败（"+upstream.status+"）"},{status:502});
     const content=data.choices?.[0]?.message?.content||"";
