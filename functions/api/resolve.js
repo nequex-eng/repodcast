@@ -15,7 +15,7 @@ function validUrl(s) {
 }
 async function getText(url, accept = "application/rss+xml, application/xml, text/xml, */*") {
   const response = await fetch(url, { headers: { "User-Agent": "RePodcast/1.1 (+podcast transcription)", "Accept": accept }, redirect: "follow" });
-  if (!response.ok) throw new Error("上游服务返回 HTTP " + response.status);
+  if (!response.ok) throw new Error("上游服务 " + new URL(url).hostname + " 返回 HTTP " + response.status);
   const text = await response.text();
   if (text.length > 8_000_000) throw new Error("RSS 或页面文件过大，暂时无法解析");
   return text;
@@ -72,7 +72,7 @@ async function resolveApple(u) {
   if (!selected) throw new Error("已找到《" + (show.collectionName || show.trackName || "该节目") + "》的公开 RSS，但暂时无法在 RSS 中匹配这期单集。请稍后重试，或提供该集的音频直链。");
   const audio = enclosure(selected);
   if (!audio) throw new Error("已匹配到这期节目，但 RSS 没有提供公开音频文件地址。");
-  return { title: tag(selected, "title") || appleEpisode?.trackName || "Podcast episode", show: show.collectionName || show.trackName || "", published: tag(selected, "pubDate") || tag(selected, "published") || appleEpisode?.releaseDate || "", audioUrl: validUrl(new URL(audio, feedUrl).href).href, source: "Apple Podcasts → RSS" };
+  return { title: tag(selected, "title") || appleEpisode?.trackName || "Podcast episode", show: show.collectionName || show.trackName || "", published: tag(selected, "pubDate") || tag(selected, "published") || appleEpisode?.releaseDate || "", audioUrl: validUrl(new URL(audio, safeFeedUrl).href).href, source: "Apple Podcasts → RSS" };
 }
 export async function onRequestPost({ request }) {
   try {
