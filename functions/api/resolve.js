@@ -39,7 +39,7 @@ function meta(body, key) {
   return "";
 }
 async function resolveApple(u) {
-  const showId = u.pathname.match(/\\/id(\\d+)/i)?.[1];
+  const showId = u.pathname.match(/\/id(\d+)/i)?.[1];
   const episodeId = u.searchParams.get("i");
   if (!showId || !episodeId) throw new Error("Apple Podcasts 链接缺少节目 ID 或单集 ID，请使用包含 ?i= 的单集分享链接。");
 
@@ -54,7 +54,7 @@ async function resolveApple(u) {
   try {
     const plink = await getText("https://plinkhq.com/i/" + showId + "/e/" + episodeId + "?to=page", "text/html, */*");
     episodeTitle = meta(plink, "og:title") || meta(plink, "twitter:title") || tag(plink, "title");
-    const feedMatch = plink.match(/https?:\\/\\/[^\\s"'<>]+\\.xml(?:\\?[^\\s"'<>]*)?/i);
+    const feedMatch = plink.match(/https?:\/\/[^\s"'<>]+\.xml(?:\?[^\s"'<>]*)?/i);
     if (!feedUrl && feedMatch) feedUrl = feedMatch[0].replace(/&amp;/g, "&");
   } catch (_) {}
 
@@ -78,15 +78,15 @@ async function resolveApple(u) {
   let selected = items.find(item =>
     item.includes(episodeId) ||
     itemGuid(item).includes(episodeId) ||
-    (item.match(/<link\\b[^>]*href=["']([^"']+)["']/i)?.[1] || "").includes(episodeId)
+    (item.match(/<link\b[^>]*href=["']([^"']+)["']/i)?.[1] || "").includes(episodeId)
   );
 
   if (!selected && episodeTitle) {
     const normalizeTitle = value => value
-      .replace(/<!\\[CDATA\\[|\\]\\]>/g, "")
-      .replace(/\\s*[|–—-]\\s*(The Diary Of A CEO.*|Diary Of A CEO.*|Apple Podcasts.*)$/i, "")
-      .replace(/^The Diary Of A CEO with Steven Bartlett\\s*[:|–—-]\\s*/i, "")
-      .replace(/\\s+/g, " ")
+      .replace(/<!\[CDATA\[|\]\]>/g, "")
+      .replace(/\s*[|–—-]\s*(The Diary Of A CEO.*|Diary Of A CEO.*|Apple Podcasts.*)$/i, "")
+      .replace(/^The Diary Of A CEO with Steven Bartlett\s*[:|–—-]\s*/i, "")
+      .replace(/\s+/g, " ")
       .trim()
       .toLocaleLowerCase();
     const wanted = normalizeTitle(episodeTitle);
