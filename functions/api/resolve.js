@@ -22,7 +22,7 @@ export async function onRequestPost({ request }) {
       if(!audio) throw new Error("RSS 中没有找到音频地址。请提供具体单集的音频直链。");
       return Response.json({title:tag(episode,"title")||"Podcast episode",show:tag(body,"title"),published:tag(episode,"pubDate")||tag(episode,"published"),audioUrl:validUrl(audio).href,source:"RSS"});
     }
-    const og=(key)=>{for(const hit of body.matchAll(/<meta\\b[^>]*>/gi)){const tag=hit[0];const prop=tag.match(/(?:property|name)=["']([^"']+)["']/i)?.[1]||"";const value=tag.match(/content=["']([^"']*)["']/i)?.[1]||"";if(prop.toLowerCase()===key.toLowerCase()&&value)return clean(value)}return ""};
+    const og=(key)=>{for(const hit of body.matchAll(/<meta\b[^>]*>/gi)){const tag=hit[0];const prop=tag.match(/(?:property|name)=["']([^"']+)["']/i)?.[1]||"";const value=tag.match(/content=["']([^"']*)["']/i)?.[1]||"";if(prop.toLowerCase()===key.toLowerCase()&&value)return clean(value)}return ""};
     let audio=og("og:audio")||og("twitter:player:stream");
     if(!audio){const m=body.match(/<(?:audio|source)\b[^>]*src=["']([^"']+)["']/i);audio=m?.[1]||""}
     if(!audio) throw new Error("无法从该页面提取音频。Spotify / Apple Podcasts 分享页通常需要对应节目的公开 RSS 或单集 MP3 地址。");
