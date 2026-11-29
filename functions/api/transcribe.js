@@ -90,7 +90,24 @@ export async function onRequestPost({ request, env }) {
         try { await response.body?.cancel(); } catch (_) {}
         throw new Error("音频源不支持 HTTP Range 分段下载，无法处理超大音频。请使用公开文字稿或支持分段的音频源。");
       }
-      buffer = await response.arrayBuffer();
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("音频源不支持流式读取");
+      const pieces = [];
+      let received = 0;
+      while (true) {
+        const part = await reader.read();
+        if (part.done) break;
+        received += part.value.byteLength;
+        if (received > size) {
+          try { await reader.cancel(); } catch (_) {}
+          throw new Error("音频源不支持 HTTP Range 分段下载，已停止读取超大响应。请使用支持分段下载的音频地址。");
+        }
+        pieces.push(part.value);
+      }
+      const joined = new Uint8Array(received);
+      let offset = 0;
+      for (const piece of pieces) { joined.set(piece, offset); offset += piece.byteLength; }
+      buffer = joined.buffer;
       bytesTotal = buffer.byteLength;
     }
     if (!buffer.byteLength) throw new Error("音频文件为空或分段内容为空");
