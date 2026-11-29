@@ -25,10 +25,10 @@ function rssItems(xml) {
   return items.length ? items : [...xml.matchAll(/<(?:[\w.-]+:)?entry\b[\s\S]*?<\/(?:[\w.-]+:)?entry\s*>/gi)].map(m => m[0]);
 }
 function transcriptLink(item) {
-  const m = item.match(/<(?:[\\w.-]+:)?transcript\\b([^>]*)\\/?>/i);
+  const m = item.match(/<(?:[\w.-]+:)?transcript\b([^>]*)\/?>/i);
   if (!m) return "";
   const attrs = m[1];
-  const href = attrs.match(/(?:url|href)=[\"']([^\"']+)[\"']/i)?.[1];
+  const href = attrs.match(/(?:url|href)=["']([^"']+)["']/i)?.[1];
   return href ? href.replace(/&amp;/g,"&") : "";
 }
 function itemGuid(item) {
