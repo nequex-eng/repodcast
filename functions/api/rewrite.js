@@ -11,11 +11,28 @@ export async function onRequestPost({ request, env }) {
     if(transcript.length>180000) return Response.json({error:"当前文本超过单次处理上限，请先分段处理。"},{status:413});
     const prompt=(prompts[mode]||prompts.article)(style,language,title);
     const base=(env.MINIMAX_BASE_URL||"https://api.minimaxi.com/v1").replace(/\/$/,"");
-    const upstream=await fetch(base+"/chat/completions",{method:"POST",headers:{"Authorization":"Bearer "+env.MINIMAX_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({model:env.MINIMAX_MODEL||"MiniMax-M3.1-Flash",temperature:0.6,max_tokens:8192,messages:[{role:"system",content:prompt},{role:"user",content:transcript}]})});
+    const upstream=await fetch(base+"/chat/completions",{method:"POST",headers:{"Authorization":"Bearer "+env.MINIMAX_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({model:env.MINIMAX_MODEL||"MiniMax-M3.1-Flash",temperature:1,top_p:0.95,reasoning_effort:"low",max_tokens:12288,messages:[{role:"system",content:prompt},{role:"user",content:transcript}]})});
     const data=await upstream.json();
     if(!upstream.ok) return Response.json({error:data.base_resp?.status_msg||data.error?.message||"MiniMax 请求失败（"+upstream.status+"）"},{status:502});
-    const content=data.choices?.[0]?.message?.content||"";
-    if(!content) throw new Error("AI 没有返回内容");
-    return Response.json({content,usage:data.usage||null});
+    const choice=data.choices?.[0];
+    const message=choice?.message||{};
+    let content=message.content??"";
+    if(Array.isArray(content)) content=content.map(part=>typeof part==="string"?part:(part?.text||part?.content||"")).join("\\n");
+    if(typeof content!=="string") content=String(content||"");
+    content=content.trim();
+    if(!content) {
+      const finish=choice?.finish_reason||"unknown";
+      const usage=data.usage||{};
+      const reason=message.reasoning_content||message.reasoning||"";
+      const detail=finish==="length"
+        ?"模型输出额度被推理过程耗尽（finish_reason=length）。已降低推理强度并增加输出额度，请重试。"
+        :finish==="content_filter"
+        ?"模型因内容安全策略未生成正文。请调整输入后重试。"
+        :reason
+        ?"模型只返回了推理过程，没有生成最终正文。请重试；系统已降低推理强度。"
+        :data.base_resp?.status_msg||"模型返回了空正文";
+      throw new Error("AI 未生成正文："+detail+"（finish_reason="+finish+"；completion_tokens="+(usage.completion_tokens??"未知")+"）");
+    }
+    return Response.json({content,usage:data.usage||null,model:data.model||env.MINIMAX_MODEL||"MiniMax-M3.1-Flash"});
   } catch(e) { return Response.json({error:e.message||"AI 生成失败"},{status:500}); }
 }
