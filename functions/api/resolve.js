@@ -56,7 +56,7 @@ async function resolveApple(u) {
   try {
     const plink = await getText("https://plinkhq.com/i/" + showId + "/e/" + episodeId + "?to=page", "text/html, */*");
     episodeTitle = meta(plink, "og:title") || tag(plink, "title");
-    const feedMatch = plink.match(/https?:\\/\\/[^\\s"'<>]+\\.xml(?:\\?[^\\s"'<>]*)?/i);
+    const feedMatch = plink.match(/https?:\/\/[^\s"'<>]+\.xml(?:\?[^\s"'<>]*)?/i);
     if (!feedUrl && feedMatch) feedUrl = feedMatch[0].replace(/&amp;/g, "&");
   } catch (_) {}
 
