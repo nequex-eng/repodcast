@@ -39,12 +39,10 @@ function meta(body, key) {
   return "";
 }
 async function resolveApple(u) {
-  const showId = u.pathname.match(/\/id(\d+)/i)?.[1];
+  const showId = u.pathname.match(/\\/id(\\d+)/i)?.[1];
   const episodeId = u.searchParams.get("i");
   if (!showId || !episodeId) throw new Error("Apple Podcasts 链接缺少节目 ID 或单集 ID，请使用包含 ?i= 的单集分享链接。");
 
-  // Avoid Apple's Lookup API: it commonly returns HTTP 403 from Cloudflare Workers.
-  // Public RSS feed mappings can be extended as more shows are added.
   const knownFeeds = {
     "1291423644": "https://rss2.flightcast.com/xmsftuzjjykcmqwolaqn6mdn"
   };
@@ -52,16 +50,23 @@ async function resolveApple(u) {
   let episodeTitle = "";
   let showName = showId === "1291423644" ? "The Diary Of A CEO with Steven Bartlett" : "Podcast episode";
 
-  // Try the public Plink episode page to obtain the episode title, without calling itunes.apple.com.
+  // Try the Plink episode landing page first; fall back to the Apple share page.
   try {
     const plink = await getText("https://plinkhq.com/i/" + showId + "/e/" + episodeId + "?to=page", "text/html, */*");
-    episodeTitle = meta(plink, "og:title") || tag(plink, "title");
-    const feedMatch = plink.match(/https?:\/\/[^\s"'<>]+\.xml(?:\?[^\s"'<>]*)?/i);
+    episodeTitle = meta(plink, "og:title") || meta(plink, "twitter:title") || tag(plink, "title");
+    const feedMatch = plink.match(/https?:\\/\\/[^\\s"'<>]+\\.xml(?:\\?[^\\s"'<>]*)?/i);
     if (!feedUrl && feedMatch) feedUrl = feedMatch[0].replace(/&amp;/g, "&");
   } catch (_) {}
 
+  if (!episodeTitle) {
+    try {
+      const applePage = await getText(u.href, "text/html, */*");
+      episodeTitle = meta(applePage, "og:title") || meta(applePage, "twitter:title") || tag(applePage, "title");
+    } catch (_) {}
+  }
+
   if (!feedUrl) {
-    throw new Error("无法自动取得该 Apple 节目的公开 RSS（Apple Lookup 服务拒绝了请求）。目前尚未收录这个节目的 RSS，请先粘贴节目 RSS 地址。");
+    throw new Error("无法自动取得该 Apple 节目的公开 RSS。目前尚未收录这个节目的 RSS，请先粘贴节目 RSS 地址。");
   }
 
   const safeFeedUrl = validUrl(feedUrl).href;
@@ -69,17 +74,40 @@ async function resolveApple(u) {
   const items = rssItems(feed);
   if (!items.length) throw new Error("已取得节目 RSS，但没有找到任何单集记录。");
 
-  // Different podcast hosts expose different episode identifiers. Match exact Apple ID,
-  // then the episode title obtained from the public episode landing page.
-  let selected = items.find(item => item.includes(episodeId));
+  // Some feeds include Apple's episode ID in the GUID or episode link.
+  let selected = items.find(item =>
+    item.includes(episodeId) ||
+    itemGuid(item).includes(episodeId) ||
+    (item.match(/<link\\b[^>]*href=["']([^"']+)["']/i)?.[1] || "").includes(episodeId)
+  );
+
   if (!selected && episodeTitle) {
-    const normalized = episodeTitle.replace(/\\s*[-|–]\\s*The Diary Of A CEO.*$/i, "").trim().toLocaleLowerCase();
-    selected = items.find(item => tag(item, "title").trim().toLocaleLowerCase() === normalized ||
-      tag(item, "title").trim().toLocaleLowerCase() === episodeTitle.trim().toLocaleLowerCase());
+    const normalizeTitle = value => value
+      .replace(/<!\\[CDATA\\[|\\]\\]>/g, "")
+      .replace(/\\s*[|–—-]\\s*(The Diary Of A CEO.*|Diary Of A CEO.*|Apple Podcasts.*)$/i, "")
+      .replace(/^The Diary Of A CEO with Steven Bartlett\\s*[:|–—-]\\s*/i, "")
+      .replace(/\\s+/g, " ")
+      .trim()
+      .toLocaleLowerCase();
+    const wanted = normalizeTitle(episodeTitle);
+    const titles = items.map(item => ({ item, title: normalizeTitle(tag(item, "title")) }));
+    selected = titles.find(x => x.title && (x.title === wanted || x.title.includes(wanted) || wanted.includes(x.title)))?.item;
+
+    // If title punctuation or a subtitle differs, use a conservative token-overlap match.
+    if (!selected && wanted.length > 12) {
+      const words = wanted.split(/[^a-z0-9]+/i).filter(w => w.length > 2);
+      let best = { score: 0, item: null };
+      for (const candidate of titles) {
+        const candidateWords = new Set(candidate.title.split(/[^a-z0-9]+/i).filter(w => w.length > 2));
+        const overlap = words.filter(w => candidateWords.has(w)).length / Math.max(words.length, candidateWords.size);
+        if (overlap > best.score) best = { score: overlap, item: candidate.item };
+      }
+      if (best.score >= 0.82) selected = best.item;
+    }
   }
 
   if (!selected) {
-    throw new Error("已找到《" + showName + "》的公开 RSS，但暂时无法将 Apple 单集 ID " + episodeId + " 对应到 RSS 中的某一期。请提供该集的 RSS 单集链接或音频地址。");
+    throw new Error("已找到《" + showName + "》的公开 RSS，但暂时无法将 Apple 单集 ID " + episodeId + " 对应到 RSS 中的某一期。请检查该节目 RSS 是否包含较早单集，或提供该集的 RSS 单集链接/音频地址。");
   }
 
   const audio = enclosure(selected);
