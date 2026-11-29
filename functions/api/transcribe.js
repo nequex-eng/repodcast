@@ -65,19 +65,42 @@ export async function onRequestPost({ request, env }) {
     const response = await fetch(audio.href,{headers:{"User-Agent":"RePodcast/1.2","Accept":"audio/*, */*"},redirect:"follow"});
     if (!response.ok) throw new Error("音频源 "+audio.hostname+" 返回 HTTP "+response.status);
     const declared = Number(response.headers.get("content-length")||0);
-    if (declared > 25*1024*1024) return Response.json({error:"音频文件超过当前单次处理上限（25 MB）。长节目需要后续启用分段转录。"}, {status:413});
+    const MAX_AUDIO_BYTES = 40 * 1024 * 1024;
+    const CHUNK_BYTES = 1024 * 1024;
+    if (declared > MAX_AUDIO_BYTES) {
+      return Response.json({error:"音频超过当前可处理上限（40 MB）。系统已支持分段转录，但超大文件需要后台任务模式；请先使用节目公开文字稿或较低码率音频。"}, {status:413});
+    }
     const buffer = await response.arrayBuffer();
     if (!buffer.byteLength) throw new Error("音频文件为空");
-    if (buffer.byteLength > 25*1024*1024) return Response.json({error:"音频文件超过当前单次处理上限（25 MB）。长节目需要后续启用分段转录。"}, {status:413});
-    const result = await env.AI.run("@cf/openai/whisper-large-v3-turbo",{audio:toBase64(buffer),task:"transcribe"});
-    const transcript = result?.text || result?.transcription_info?.text || "";
-    if (!transcript.trim()) throw new Error("Cloudflare Whisper 没有返回可用文字");
-    let utterances = [];
-    const vtt = result?.vtt || result?.transcription_info?.vtt;
-    if (vtt) {
-      try { utterances = parseTranscript(vtt,"text/vtt").utterances; } catch (_) {}
+    if (buffer.byteLength > MAX_AUDIO_BYTES) {
+      return Response.json({error:"音频超过当前可处理上限（40 MB）。系统已支持分段转录，但超大文件需要后台任务模式；请先使用节目公开文字稿或较低码率音频。"}, {status:413});
     }
-    return Response.json({transcript,utterances,source:"Cloudflare Workers AI · Whisper"});
+
+    // Cloudflare's official Whisper large-file pattern: split audio into ~1 MB
+    // pieces and submit each piece sequentially to avoid a single oversized request.
+    const totalChunks = Math.ceil(buffer.byteLength / CHUNK_BYTES);
+    const transcripts = [];
+    for (let i = 0; i < totalChunks; i++) {
+      const chunk = buffer.slice(i * CHUNK_BYTES, Math.min((i + 1) * CHUNK_BYTES, buffer.byteLength));
+      try {
+        const result = await env.AI.run("@cf/openai/whisper-large-v3-turbo", {
+          audio: toBase64(chunk),
+          task: "transcribe"
+        });
+        const text = result?.text || result?.transcription_info?.text || "";
+        if (text.trim()) transcripts.push(text.trim());
+      } catch (err) {
+        throw new Error("第 " + (i + 1) + "/" + totalChunks + " 段音频转录失败：" + (err?.message || "Whisper 服务错误"));
+      }
+    }
+    const transcript = transcripts.join("\n\n");
+    if (!transcript.trim()) throw new Error("Cloudflare Whisper 没有返回可用文字");
+    return Response.json({
+      transcript,
+      utterances: [],
+      chunksProcessed: totalChunks,
+      source: "Cloudflare Workers AI · Whisper（分段转录）"
+    });
   } catch(e) {
     return Response.json({error:e.message||"文字稿提取失败"},{status:500});
   }
